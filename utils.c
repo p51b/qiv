@@ -20,6 +20,7 @@
 #include <errno.h>
 #ifdef SUPPORT_LCMS
 #include <tiffio.h>
+#include <zlib.h>
 #endif
 #include <X11/extensions/dpms.h>
 #ifdef HAVE_EXIF
@@ -811,6 +812,86 @@ int find_image(int images, char **image_names, char *name)
 #define JPEG_APP2 (JPEG_APP0 + 2)
 #endif
 
+/* PNG: parse the iCCP chunk (profile-name \0, compression method, zlib stream).
+ * Returns a malloc()ed buffer in the same layout as get_icc_profile():
+ *   4-byte native unsigned int length, followed by the ICC profile bytes.
+ *
+ * Note: gdk-pixbuf 2.44 (Debian forky/sid, glycin-backed loaders) no longer
+ * sets the "icc-profile" pixbuf option, so the PNG chunk is parsed directly.
+ * zlib is available because GDK links it. */
+static char *qiv_get_png_icc_profile(FILE *infile)
+{
+    unsigned char sig[8];
+    unsigned char hdr[8];
+
+    rewind(infile);
+    if (fread(sig, 1, 8, infile) != 8)
+        return NULL;
+    if (memcmp(sig, "\x89PNG\r\n\x1a\n", 8) != 0)
+        return NULL;
+
+    for (;;) {
+        if (fread(hdr, 1, 8, infile) != 8)
+            break;
+        unsigned long len = ((unsigned long)hdr[0] << 24) | ((unsigned long)hdr[1] << 16) |
+                            ((unsigned long)hdr[2] << 8) | (unsigned long)hdr[3];
+        if (memcmp(hdr + 4, "IEND", 4) == 0)
+            break;
+        if (len > 0x7fffffffUL)
+            break;
+
+        if (memcmp(hdr + 4, "iCCP", 4) == 0 && len > 2) {
+            unsigned char *data = (unsigned char *)malloc(len);
+            if (data == NULL)
+                return NULL;
+            if (fread(data, 1, len, infile) != len) {
+                free(data);
+                return NULL;
+            }
+            unsigned char *nul = memchr(data, 0, len);
+            if (nul != NULL && nul + 1 < data + len && nul[1] == 0) {
+                unsigned char *comp = nul + 2;
+                size_t comp_len = (size_t)(data + len - comp);
+                if (comp_len > 0 && comp_len < (1UL << 28)) {
+                    size_t cap = comp_len * 4 + 4096;
+                    char *result = NULL;
+                    while (cap <= (1UL << 26)) {
+                        unsigned char *out = (unsigned char *)malloc(cap);
+                        if (out == NULL)
+                            break;
+                        uLongf dlen = (uLongf)cap;
+                        int zr = uncompress(out, &dlen, comp, (uLong)comp_len);
+                        if (zr == Z_OK) {
+                            if (dlen >= 128) {
+                                result = (char *)malloc((size_t)dlen + sizeof(unsigned int));
+                                if (result != NULL) {
+                                    *(unsigned int *)result = (unsigned int)dlen;
+                                    memcpy(result + sizeof(unsigned int), out, (size_t)dlen);
+                                }
+                            }
+                            free(out);
+                            break;
+                        }
+                        free(out);
+                        if (zr == Z_BUF_ERROR) {
+                            cap *= 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    free(data);
+                    return result;
+                }
+            }
+            free(data);
+            return NULL;
+        }
+        if (fseek(infile, (long)(len + 4), SEEK_CUR) != 0)
+            break;
+    }
+    return NULL;
+}
+
 char *get_icc_profile(char *filename)
 {
   FILE *infile;
@@ -866,6 +947,14 @@ char *get_icc_profile(char *filename)
   {
     free(comment);
     comment=NULL;
+  }
+
+  /* Is pic a PNG? (look for an iCCP chunk) */
+  if ( (pic_tst[0] == 0x89) && (pic_tst[1] == 'P') && (pic_tst[2] == 'N') && (pic_tst[3] == 'G') )
+  {
+    icc_ptr = qiv_get_png_icc_profile(infile);
+    fclose(infile);
+    return icc_ptr;
   }
 
   /* Is pic a jpg? */
