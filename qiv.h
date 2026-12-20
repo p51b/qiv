@@ -158,7 +158,8 @@ extern const char* source_profile;
 extern const char* display_profile;
 extern cmsHPROFILE h_source_profile;
 extern cmsHPROFILE h_display_profile;
-extern cmsHTRANSFORM h_cms_transform;
+extern cmsHTRANSFORM h_cms_transform_rgb;
+extern cmsHTRANSFORM h_cms_transform_rgba;
 extern int cms_transform;
 extern char *get_icc_profile(char *filename);
 #endif

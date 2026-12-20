@@ -99,19 +99,20 @@ int main(int argc, char **argv)
       usage(argv[0],1);
     }
 
+    /* GdkPixbuf stores RGB as 3 bytes per pixel and RGBA as 4 bytes per pixel
+       (R,G,B,A in memory, no endian swap).  Build a transform for each layout
+       instead of assuming a single BGRA buffer. */
+    h_cms_transform_rgb = cmsCreateTransform(h_source_profile,
+                                             TYPE_RGB_8,
+                                             h_display_profile,
+                                             TYPE_RGB_8,
+                                             INTENT_PERCEPTUAL, 0);
+    h_cms_transform_rgba = cmsCreateTransform(h_source_profile,
+                                              TYPE_RGBA_8,
+                                              h_display_profile,
+                                              TYPE_RGBA_8,
+                                              INTENT_PERCEPTUAL, 0);
   }
-  /* TYPE_BGRA_8 or TYPE_ARGB_8 depending on endianess */
-  h_cms_transform = cmsCreateTransform(h_source_profile,
-#if G_BYTE_ORDER == G_LITTLE_ENDIAN
-				       TYPE_BGRA_8,
-				       h_display_profile,
-				       TYPE_BGRA_8,
-#else
-				       TYPE_ARGB_8,
-				       h_display_profile,
-				       TYPE_ARGB_8,
-#endif
-				       INTENT_PERCEPTUAL, 0);
 #endif
 
   /* Load things from GDK */

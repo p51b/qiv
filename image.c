@@ -31,13 +31,38 @@ static GdkCursor *cursor, *visible_cursor, *invisible_cursor;
 // color map lookup table for brightness, contrast and gamma adjust
 static guchar qiv_cm[256];
 
+#ifdef SUPPORT_LCMS
+/* Apply an lcms transform to a GdkPixbuf in place.  Honours rowstride padding
+ * and the pixbuf's channel layout (3 = RGB, 4 = RGBA; both are stored with
+ * R first in GdkPixbuf's memory layout).  Returns TRUE if applied. */
+static gboolean qiv_apply_cms_to_pixbuf(GdkPixbuf *pixbuf, cmsHTRANSFORM xform)
+{
+    if (pixbuf == NULL || xform == NULL)
+        return FALSE;
+    if (gdk_pixbuf_get_bits_per_sample(pixbuf) != 8)
+        return FALSE;
+    int nchan = gdk_pixbuf_get_n_channels(pixbuf);
+    if (nchan != 3 && nchan != 4)
+        return FALSE;
+    int w = gdk_pixbuf_get_width(pixbuf);
+    int h = gdk_pixbuf_get_height(pixbuf);
+    int rowstride = gdk_pixbuf_get_rowstride(pixbuf);
+    guchar *pixels = gdk_pixbuf_get_pixels(pixbuf);
+    if (pixels == NULL || w <= 0 || h <= 0)
+        return FALSE;
+    for (int y = 0; y < h; y++) {
+        guchar *row = pixels + (size_t)y * (size_t)rowstride;
+        cmsDoTransform(xform, row, row, (cmsUInt32Number)w);
+    }
+    return TRUE;
+}
+#endif
+
 int img_from_pixbuf_loader(char * image_name, int * has_alpha, GError ** err, qiv_image *q)
 {
     GError    *error=NULL;
     GdkPixbuf *pixbuf_ori = NULL;
     GdkPixbuf *pixbuf = NULL;
-    guchar * pixeldata = NULL;
-    int pb_w, pb_h;
     const gchar *gdk_orientation = NULL;
 #ifdef SUPPORT_LCMS
     char *icc_profile;
@@ -71,46 +96,61 @@ int img_from_pixbuf_loader(char * image_name, int * has_alpha, GError ** err, qi
 #endif
 
 #ifdef SUPPORT_LCMS
-    pixeldata = gdk_pixbuf_get_pixels(pixbuf_ori);
-    pb_w = gdk_pixbuf_get_width(pixbuf_ori);
-    pb_h = gdk_pixbuf_get_height(pixbuf_ori);
-
     if((icc_profile=get_icc_profile(image_name)))
     {
 #ifdef DEBUG
         g_print("has color profile\n");
 #endif
         h_emb_profile = cmsOpenProfileFromMem(icc_profile+sizeof(cmsUInt32Number), *(cmsUInt32Number *)icc_profile);
-        if(h_display_profile==NULL)
+        if(h_emb_profile == NULL)
         {
-            h_display_profile = cmsCreate_sRGBProfile();
+            printf("qiv warning: %s contains corrupt color profile\n", image_name);
         }
-
-        if (*has_alpha == 0)
+        else if(cmsGetColorSpace(h_emb_profile) != cmsSigRgbData)
         {
-            h_emb_transform = cmsCreateTransform(h_emb_profile, TYPE_RGB_8, h_display_profile, TYPE_RGB_8, INTENT_PERCEPTUAL, 0);
-        }
-        else
-        {
-            h_emb_transform = cmsCreateTransform(h_emb_profile, TYPE_RGBA_8, h_display_profile, TYPE_RGBA_8, INTENT_PERCEPTUAL, 0);
-        }
-        if(h_emb_transform)
-        {
-            cmsDoTransform(h_emb_transform, pixeldata, pixeldata, pb_w*pb_h);
+            printf("qiv warning: %s has a non-RGB color profile; ignoring\n", image_name);
             cmsCloseProfile(h_emb_profile);
-            cmsDeleteTransform(h_emb_transform);
         }
         else
         {
-            printf("qiv warning: %s contains corrupt color profile\n",image_name);
+            int nchan = gdk_pixbuf_get_n_channels(pixbuf_ori);
+            if(h_display_profile==NULL)
+            {
+                h_display_profile = cmsCreate_sRGBProfile();
+            }
+            if (nchan == 3)
+            {
+                h_emb_transform = cmsCreateTransform(h_emb_profile, TYPE_RGB_8, h_display_profile, TYPE_RGB_8, INTENT_PERCEPTUAL, 0);
+            }
+            else
+            {
+                h_emb_transform = cmsCreateTransform(h_emb_profile, TYPE_RGBA_8, h_display_profile, TYPE_RGBA_8, INTENT_PERCEPTUAL, 0);
+            }
+            if(h_emb_transform)
+            {
+                if (!qiv_apply_cms_to_pixbuf(pixbuf_ori, h_emb_transform))
+                {
+                    printf("qiv warning: %s: unsupported pixel format for color management; skipped\n", image_name);
+                }
+                cmsDeleteTransform(h_emb_transform);
+            }
+            else
+            {
+                printf("qiv warning: %s contains corrupt color profile\n", image_name);
+            }
+            cmsCloseProfile(h_emb_profile);
         }
         free(icc_profile);
     }
 
     /* do the color transform */
-    else if (cms_transform && h_cms_transform)
+    else if (cms_transform && (h_cms_transform_rgb || h_cms_transform_rgba))
     {
-        cmsDoTransform(h_cms_transform, pixeldata, pixeldata, pb_w*pb_h);
+        int nchan = gdk_pixbuf_get_n_channels(pixbuf_ori);
+        cmsHTRANSFORM xf = (nchan == 3) ? h_cms_transform_rgb
+                         : (nchan == 4) ? h_cms_transform_rgba : NULL;
+        if (xf)
+            qiv_apply_cms_to_pixbuf(pixbuf_ori, xf);
     }
 #endif
 

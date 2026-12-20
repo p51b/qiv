@@ -90,7 +90,8 @@ const char* source_profile = NULL;
 const char* display_profile = NULL;
 cmsHPROFILE h_source_profile;
 cmsHPROFILE h_display_profile;
-cmsHTRANSFORM h_cms_transform;
+cmsHTRANSFORM h_cms_transform_rgb;
+cmsHTRANSFORM h_cms_transform_rgba;
 int cms_transform = 0;
 #endif
 
