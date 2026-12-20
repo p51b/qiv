@@ -100,7 +100,7 @@ endif
 
 ifdef LCMS
 INCLUDES  += $(shell $(PKG_CONFIG) --cflags lcms2)
-LIBS      += $(shell $(PKG_CONFIG) --libs lcms2) -ljpeg -ltiff
+LIBS      += $(shell $(PKG_CONFIG) --libs lcms2) -ljpeg -ltiff -lz
 endif
 
 ifdef EXIF
