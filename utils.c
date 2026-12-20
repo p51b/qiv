@@ -574,6 +574,7 @@ void show_help(char *name, int exit_status)
 #ifdef SUPPORT_LCMS
           "    --source_profile, -Y x Use color profile file x as source profile for all images\n"
           "    --display_profile,-Z x Use color profile file x as display profile for all images\n"
+          "                           (x='auto' reads the X11 _ICC_PROFILE atom)\n"
 #endif
           "    --vikeys               Enable movement with h/j/k/l, vi-style\n"
           "                           (HJKL will do what hjkl previously did)\n"

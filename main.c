@@ -34,6 +34,38 @@ static void qiv_timer_restart(gpointer);
 static int check_magic(magic_t cookie, const char *name);
 #endif
 
+#ifdef SUPPORT_LCMS
+/* Read the ICC profile from the X root window property _ICC_PROFILE
+ * (ICC Profiles in X Specification 0.2).  Returns NULL when unavailable. */
+static cmsHPROFILE qiv_get_x11_display_profile(void)
+{
+    Display *dpy = gdk_x11_get_default_xdisplay();
+    if (dpy == NULL)
+        return NULL;
+
+    Window root = DefaultRootWindow(dpy);
+    Atom atom = XInternAtom(dpy, "_ICC_PROFILE", True);
+    if (atom == None)
+        return NULL;
+
+    Atom actual_type = None;
+    int actual_format = 0;
+    unsigned long nitems = 0, bytes_after = 0;
+    unsigned char *prop = NULL;
+    if (XGetWindowProperty(dpy, root, atom, 0, 0x1fffffffL, False, AnyPropertyType,
+                           &actual_type, &actual_format, &nitems, &bytes_after,
+                           &prop) != Success)
+        return NULL;
+
+    cmsHPROFILE profile = NULL;
+    if (prop != NULL && actual_format == 8 && nitems > 0)
+        profile = cmsOpenProfileFromMem(prop, (cmsUInt32Number)nitems);
+    if (prop != NULL)
+        XFree(prop);
+    return profile;
+}
+#endif
+
 int main(int argc, char **argv)
 {
   struct timeval tv;
@@ -89,29 +121,46 @@ int main(int argc, char **argv)
     }
 
     if (display_profile) {
-      h_display_profile = cmsOpenProfileFromFile(display_profile, "r");
+      if (strcmp(display_profile, "auto") == 0) {
+        h_display_profile = qiv_get_x11_display_profile();
+        if (h_display_profile == NULL) {
+          g_print("qiv: -Z auto: _ICC_PROFILE is not set on the X root window; disabling colour management.\n");
+        }
+      } else {
+        h_display_profile = cmsOpenProfileFromFile(display_profile, "r");
+      }
     } else {
       h_display_profile = cmsCreate_sRGBProfile();
     }
     if (h_display_profile == NULL)
     {
-      g_print("qiv: cannot create display color profile.\n");
-      usage(argv[0],1);
+      if (display_profile && strcmp(display_profile, "auto") == 0)
+      {
+        cms_transform = 0;
+      }
+      else
+      {
+        g_print("qiv: cannot create display color profile.\n");
+        usage(argv[0],1);
+      }
     }
 
-    /* GdkPixbuf stores RGB as 3 bytes per pixel and RGBA as 4 bytes per pixel
-       (R,G,B,A in memory, no endian swap).  Build a transform for each layout
-       instead of assuming a single BGRA buffer. */
-    h_cms_transform_rgb = cmsCreateTransform(h_source_profile,
-                                             TYPE_RGB_8,
-                                             h_display_profile,
-                                             TYPE_RGB_8,
-                                             INTENT_PERCEPTUAL, 0);
-    h_cms_transform_rgba = cmsCreateTransform(h_source_profile,
-                                              TYPE_RGBA_8,
-                                              h_display_profile,
-                                              TYPE_RGBA_8,
-                                              INTENT_PERCEPTUAL, 0);
+    if (cms_transform)
+    {
+      /* GdkPixbuf stores RGB as 3 bytes per pixel and RGBA as 4 bytes per pixel
+         (R,G,B,A in memory, no endian swap).  Build a transform for each layout
+         instead of assuming a single BGRA buffer. */
+      h_cms_transform_rgb = cmsCreateTransform(h_source_profile,
+                                               TYPE_RGB_8,
+                                               h_display_profile,
+                                               TYPE_RGB_8,
+                                               INTENT_PERCEPTUAL, 0);
+      h_cms_transform_rgba = cmsCreateTransform(h_source_profile,
+                                                TYPE_RGBA_8,
+                                                h_display_profile,
+                                                TYPE_RGBA_8,
+                                                INTENT_PERCEPTUAL, 0);
+    }
   }
 #endif
 

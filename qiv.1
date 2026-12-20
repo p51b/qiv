@@ -192,7 +192,9 @@ Use monitor \fIx\fR as preferred screen
 Use color profile file x as source profile for all images
 .TP
 .B \-Z, \-\-display_profile \fIx\fB
-Use color profile file x as display profile for all images
+Use color profile file x as display profile for all images.  If x is
+\fBauto\fR, the _ICC_PROFILE property of the X root window is used;
+colour management is disabled with a notice when it is not set.
 .TP
 .B \-B, \-\-browse
 This option is useful when configuring qiv to be used with a file manager.
