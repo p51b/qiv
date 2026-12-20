@@ -1,0 +1,6 @@
+*.o
+*.g
+/qiv
+/qiv-g
+/qiv-asan
+/build.log
