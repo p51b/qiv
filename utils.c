@@ -21,6 +21,7 @@
 #ifdef SUPPORT_LCMS
 #include <tiffio.h>
 #include <zlib.h>
+#include <limits.h>
 #endif
 #include <X11/extensions/dpms.h>
 #ifdef HAVE_EXIF
@@ -820,6 +821,12 @@ int find_image(int images, char **image_names, char *name)
  * Note: gdk-pixbuf 2.44 (Debian forky/sid, glycin-backed loaders) no longer
  * sets the "icc-profile" pixbuf option, so the PNG chunk is parsed directly.
  * zlib is available because GDK links it. */
+
+/* Upper bound for the raw iCCP chunk and for the decompressed ICC profile.
+ * Real-world profiles are a few KB to a few MB; a cap protects against a
+ * corrupt or hostile PNG driving an unbounded allocation (zip bomb / OOM). */
+#define QIV_MAX_ICC_SIZE (16u * 1024u * 1024u)
+
 static char *qiv_get_png_icc_profile(FILE *infile)
 {
     unsigned char sig[8];
@@ -836,12 +843,15 @@ static char *qiv_get_png_icc_profile(FILE *infile)
             break;
         unsigned long len = ((unsigned long)hdr[0] << 24) | ((unsigned long)hdr[1] << 16) |
                             ((unsigned long)hdr[2] << 8) | (unsigned long)hdr[3];
-        if (memcmp(hdr + 4, "IEND", 4) == 0)
-            break;
-        if (len > 0x7fffffffUL)
+
+        /* iCCP must come before IDAT (PNG spec): stop scanning there */
+        if (memcmp(hdr + 4, "IEND", 4) == 0 || memcmp(hdr + 4, "IDAT", 4) == 0)
             break;
 
-        if (memcmp(hdr + 4, "iCCP", 4) == 0 && len > 2) {
+        if (memcmp(hdr + 4, "iCCP", 4) == 0) {
+            if (len <= 2 || len > QIV_MAX_ICC_SIZE)
+                return NULL;
+
             unsigned char *data = (unsigned char *)malloc(len);
             if (data == NULL)
                 return NULL;
@@ -849,21 +859,27 @@ static char *qiv_get_png_icc_profile(FILE *infile)
                 free(data);
                 return NULL;
             }
-            unsigned char *nul = memchr(data, 0, len);
-            if (nul != NULL && nul + 1 < data + len && nul[1] == 0) {
-                unsigned char *comp = nul + 2;
-                size_t comp_len = (size_t)(data + len - comp);
-                if (comp_len > 0 && comp_len < (1UL << 28)) {
-                    size_t cap = comp_len * 4 + 4096;
-                    char *result = NULL;
-                    while (cap <= (1UL << 26)) {
+
+            char *result = NULL;
+            unsigned char *nul = (unsigned char *)memchr(data, '\0', (size_t)len);
+            if (nul != NULL) {
+                /* need: profile name NUL, compression method byte (0 = deflate),
+                 * and at least one byte of zlib stream */
+                size_t name_len = (size_t)(nul - data);
+                if (name_len + 2 < (size_t)len && nul[1] == 0) {
+                    unsigned char *comp = nul + 2;
+                    size_t comp_len = (size_t)(data + len - comp);
+                    size_t cap = comp_len * 4u + 4096u;
+                    if (cap > QIV_MAX_ICC_SIZE)
+                        cap = QIV_MAX_ICC_SIZE;
+                    for (;;) {
                         unsigned char *out = (unsigned char *)malloc(cap);
                         if (out == NULL)
                             break;
                         uLongf dlen = (uLongf)cap;
                         int zr = uncompress(out, &dlen, comp, (uLong)comp_len);
                         if (zr == Z_OK) {
-                            if (dlen >= 128) {
+                            if (dlen >= 128 && (size_t)dlen <= QIV_MAX_ICC_SIZE) {
                                 result = (char *)malloc((size_t)dlen + sizeof(unsigned int));
                                 if (result != NULL) {
                                     *(unsigned int *)result = (unsigned int)dlen;
@@ -874,19 +890,19 @@ static char *qiv_get_png_icc_profile(FILE *infile)
                             break;
                         }
                         free(out);
-                        if (zr == Z_BUF_ERROR) {
-                            cap *= 2;
-                            continue;
-                        }
-                        break;
+                        if (zr != Z_BUF_ERROR || cap >= QIV_MAX_ICC_SIZE)
+                            break;
+                        cap = (cap > QIV_MAX_ICC_SIZE / 2) ? QIV_MAX_ICC_SIZE : cap * 2u;
                     }
-                    free(data);
-                    return result;
                 }
             }
             free(data);
-            return NULL;
+            return result;
         }
+
+        /* skip chunk payload + 4-byte CRC */
+        if (len > (unsigned long)LONG_MAX - 4)
+            break;
         if (fseek(infile, (long)(len + 4), SEEK_CUR) != 0)
             break;
     }
