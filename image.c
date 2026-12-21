@@ -666,6 +666,70 @@ void reset_coords(qiv_image *q)
   }
 }
 
+/* --- statusbar (pqiv-style: solid box without border, auto-shrinking font) --- */
+
+/* Draw the statusbar text (q->win_title) into a top-left box of the given
+ * drawable area.  The Pango font size is reduced step by step until the box
+ * fits the available width (or STATUSBAR_MIN_FS is reached), so long file
+ * names/actions no longer run off-screen.  The global layout's original font
+ * description is restored before returning (other overlay windows such as the
+ * help/Exif text window keep using it).  The final text extents are stored in
+ * q->text_w / q->text_h so incremental redraws can erase exactly the box that
+ * was drawn. */
+static void qiv_draw_statusbar(cairo_t *cr, qiv_image *q, int area_w, int area_h)
+{
+    const PangoFontDescription *cur_fd;
+    PangoFontDescription *fd;
+    int fs, w = 0, h = 0;
+    int avail_w = area_w - 2 * STATUSBAR_MARGIN_X;
+    int box_x = STATUSBAR_MARGIN_X - STATUSBAR_PAD_X;
+    int box_y = STATUSBAR_MARGIN_Y - STATUSBAR_PAD_Y;
+
+    if (avail_w < 1)
+        avail_w = 1;
+    if (box_x < 0)
+        box_x = 0;
+    if (box_y < 0)
+        box_y = 0;
+
+    cur_fd = pango_layout_get_font_description(layout);
+    fd = cur_fd ? pango_font_description_copy(cur_fd) : pango_font_description_new();
+    if (fd == NULL)
+        return;
+    if (pango_font_description_get_size(fd) <= 0)
+        pango_font_description_set_size(fd, PANGO_SCALE * STATUSBAR_FS * highDPIfactor);
+
+    fs = (pango_font_description_get_size(fd) + PANGO_SCALE / 2) / PANGO_SCALE;
+    if (fs < STATUSBAR_MIN_FS)
+        fs = STATUSBAR_MIN_FS;
+
+    pango_layout_set_text(layout, q->win_title, -1);
+    pango_layout_set_font_description(layout, fd);
+    pango_layout_get_pixel_size(layout, &w, &h);
+    while (w > avail_w && fs > STATUSBAR_MIN_FS) {
+        fs--;
+        pango_font_description_set_size(fd, PANGO_SCALE * fs);
+        pango_layout_set_font_description(layout, fd);
+        pango_layout_get_pixel_size(layout, &w, &h);
+    }
+    pango_font_description_free(fd);
+
+    set_cairo_color(cr, STATUSBAR_BG);
+    cairo_rectangle(cr, box_x, box_y, w + 2 * STATUSBAR_PAD_X, h + 2 * STATUSBAR_PAD_Y);
+    cairo_fill(cr);
+
+    set_cairo_color(cr, STATUSBAR_FG);
+    cairo_move_to(cr, STATUSBAR_MARGIN_X, STATUSBAR_MARGIN_Y);
+    pango_cairo_show_layout(cr, layout);
+
+    q->text_w = w;
+    q->text_h = h;
+
+    /* restore the shared layout font for the help/Exif text window */
+    if (cur_fd)
+        pango_layout_set_font_description(layout, cur_fd);
+}
+
 /* Something changed the image.  Redraw it. */
 
 void update_image(qiv_image *q, int mode)
@@ -846,19 +910,9 @@ void update_image(qiv_image *q, int mode)
     if(statusbar_window)
     {
 #ifdef DEBUG
-        g_print("*** print statusbar at (%d, %d)\n", MAX(2,q->win_w-q->text_w-10), MAX(2,q->win_h-q->text_h-10));
+        g_print("*** print statusbar at (%d, %d)\n", STATUSBAR_MARGIN_X - STATUSBAR_PAD_X, STATUSBAR_MARGIN_Y - STATUSBAR_PAD_Y);
 #endif
-      set_cairo_color(cr, 0);
-      cairo_rectangle(cr, MAX(2,q->win_w-q->text_w-10), MAX(2,q->win_h-q->text_h-10),  q->text_w+5, q->text_h+5);
-      cairo_fill (cr);
-
-      set_cairo_color(cr, STATUSBAR_BG);
-      cairo_rectangle(cr, MAX(3,q->win_w-q->text_w-9), MAX(3,q->win_h-q->text_h-9),  q->text_w+3, q->text_h+3);
-      cairo_fill (cr);
-
-      set_cairo_color(cr, 0);
-      cairo_move_to (cr, MAX(5,q->win_w-q->text_w-7),  MAX(5,q->win_h-7-q->text_h));
-      pango_cairo_show_layout(cr, layout);
+      qiv_draw_statusbar(cr, q, q->win_w, q->win_h);
     }
 
     if(comment && comment_window) {
@@ -945,10 +999,10 @@ void update_image(qiv_image *q, int mode)
       }
 
       // repaint old statusbar with background color
-      if (q->statusbar_was_on && (!statusbar_fullscreen || q->text_ow > q->text_w || q->text_oh > q->text_h))
+      if (q->statusbar_was_on)
       {
-        cairo_rectangle(cr, statusbar_x-q->text_ow-10, statusbar_y-q->text_oh-10,
-                            q->text_ow+5, q->text_oh+5);
+        cairo_rectangle(cr, STATUSBAR_MARGIN_X - STATUSBAR_PAD_X, STATUSBAR_MARGIN_Y - STATUSBAR_PAD_Y,
+                            q->text_ow + 2 * STATUSBAR_PAD_X, q->text_oh + 2 * STATUSBAR_PAD_Y);
         cairo_fill(cr);
       }
     }
@@ -1011,17 +1065,7 @@ void update_image(qiv_image *q, int mode)
     }
 
     if (statusbar_fullscreen) {
-      set_cairo_color(cr, 0);
-      cairo_rectangle(cr, statusbar_x-q->text_w-10, statusbar_y-q->text_h-10, q->text_w+5, q->text_h+5);
-      cairo_fill(cr);
-
-      set_cairo_color(cr, STATUSBAR_BG);
-      cairo_rectangle(cr,statusbar_x-q->text_w-9, statusbar_y-q->text_h-9, q->text_w+3, q->text_h+3);
-      cairo_fill(cr);
-
-      set_cairo_color(cr, 0);
-      cairo_move_to(cr, statusbar_x-q->text_w-7, statusbar_y-7-q->text_h);
-      pango_cairo_show_layout(cr, layout);
+      qiv_draw_statusbar(cr, q, statusbar_x, statusbar_y);
     }
 
     if(comment && comment_window) {

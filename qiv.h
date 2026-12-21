@@ -13,8 +13,14 @@
 #define SELECT_DIR ".qiv-select"
 #define SLIDE_DELAY 3000 /* milliseconds */
 #define IMAGE_BG "black"
-#define STATUSBAR_BG 0xFFB900
-#define STATUSBAR_FS 8  /* default fontsize if none is given */
+#define STATUSBAR_BG 0xFFFF00
+#define STATUSBAR_FG 0x000000
+#define STATUSBAR_FS 12  /* default fontsize if none is given */
+#define STATUSBAR_PAD_X 5   /* pqiv-style box padding around the text */
+#define STATUSBAR_PAD_Y 2
+#define STATUSBAR_MARGIN_X 10
+#define STATUSBAR_MARGIN_Y 20
+#define STATUSBAR_MIN_FS 2  /* smallest font size tried when shrinking to fit */
 #define COMMENT_BG 0xDDDDDD
 #define COMMENT_FS 20  /* default fontsize if none is given */
 #define ARTIST_BG 0xBBBBBB
