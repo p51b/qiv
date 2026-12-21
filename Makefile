@@ -7,7 +7,7 @@
 PREFIX ?= /usr/local
 
 # Fonts to use for statusbar and comments
-STATUSBAR_FONT = "Sans-Serif 12"
+STATUSBAR_FONT = "Monospace 9"
 COMMENT_FONT = "Monospace 20"
 ARTIST_FONT = "Monospace 10"
 

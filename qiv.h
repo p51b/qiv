@@ -15,6 +15,7 @@
 #define IMAGE_BG "black"
 #define STATUSBAR_BG 0xFFFF00
 #define STATUSBAR_FG 0x000000
+#define STATUSBAR_PQIV_FONT "Sans-Serif 12" /* statusbar-only font (help/Exif uses STATUSBAR_FONT) */
 #define STATUSBAR_FS 12  /* default fontsize if none is given */
 #define STATUSBAR_PAD_X 5   /* pqiv-style box padding around the text */
 #define STATUSBAR_PAD_Y 2

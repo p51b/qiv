@@ -669,22 +669,24 @@ void reset_coords(qiv_image *q)
 /* --- statusbar (pqiv-style: solid box without border, auto-shrinking font) --- */
 
 /* Draw the statusbar text (q->win_title) into a top-left box of the given
- * drawable area.  The Pango font size is reduced step by step until the box
- * fits the available width (or STATUSBAR_MIN_FS is reached), so long file
- * names/actions no longer run off-screen.  The global layout's original font
- * description is restored before returning (other overlay windows such as the
- * help/Exif text window keep using it).  The final text extents are stored in
- * q->text_w / q->text_h so incremental redraws can erase exactly the box that
- * was drawn. */
+ * drawable area.  The pqiv-style font is kept separate from the shared
+ * layout font used by the help/Exif text window; the layout's original font
+ * description is saved (deep copy) and restored before returning.  The Pango
+ * font size is reduced step by step until the box fits the available width
+ * (or STATUSBAR_MIN_FS is reached), so long file names/actions no longer run
+ * off-screen.  The final text extents are stored in q->text_w / q->text_h so
+ * incremental redraws can erase exactly the box that was drawn. */
 static void qiv_draw_statusbar(cairo_t *cr, qiv_image *q, int area_w, int area_h)
 {
     const PangoFontDescription *cur_fd;
+    PangoFontDescription *orig_fd = NULL;
     PangoFontDescription *fd;
     int fs, w = 0, h = 0;
     int avail_w = area_w - 2 * STATUSBAR_MARGIN_X;
     int box_x = STATUSBAR_MARGIN_X - STATUSBAR_PAD_X;
     int box_y = STATUSBAR_MARGIN_Y - STATUSBAR_PAD_Y;
 
+    (void)area_h;
     if (avail_w < 1)
         avail_w = 1;
     if (box_x < 0)
@@ -693,15 +695,23 @@ static void qiv_draw_statusbar(cairo_t *cr, qiv_image *q, int area_w, int area_h
         box_y = 0;
 
     cur_fd = pango_layout_get_font_description(layout);
-    fd = cur_fd ? pango_font_description_copy(cur_fd) : pango_font_description_new();
-    if (fd == NULL)
+    if (cur_fd)
+        orig_fd = pango_font_description_copy(cur_fd);
+
+    fd = pango_font_description_from_string(STATUSBAR_PQIV_FONT);
+    if (fd == NULL) {
+        if (orig_fd)
+            pango_font_description_free(orig_fd);
         return;
-    if (pango_font_description_get_size(fd) <= 0)
-        pango_font_description_set_size(fd, PANGO_SCALE * STATUSBAR_FS * highDPIfactor);
+    }
 
     fs = (pango_font_description_get_size(fd) + PANGO_SCALE / 2) / PANGO_SCALE;
+    if (fs <= 0)
+        fs = STATUSBAR_FS;
+    fs = (int)(fs * highDPIfactor + 0.5);
     if (fs < STATUSBAR_MIN_FS)
         fs = STATUSBAR_MIN_FS;
+    pango_font_description_set_size(fd, PANGO_SCALE * fs);
 
     pango_layout_set_text(layout, q->win_title, -1);
     pango_layout_set_font_description(layout, fd);
@@ -726,8 +736,10 @@ static void qiv_draw_statusbar(cairo_t *cr, qiv_image *q, int area_w, int area_h
     q->text_h = h;
 
     /* restore the shared layout font for the help/Exif text window */
-    if (cur_fd)
-        pango_layout_set_font_description(layout, cur_fd);
+    if (orig_fd) {
+        pango_layout_set_font_description(layout, orig_fd);
+        pango_font_description_free(orig_fd);
+    }
 }
 
 /* Something changed the image.  Redraw it. */
@@ -803,8 +815,6 @@ void update_image(qiv_image *q, int mode)
   gdk_window_set_title(q->win, q->win_title);
 
   q->text_len = strlen(q->win_title);
-  pango_layout_set_text(layout, q->win_title, -1);
-  pango_layout_get_pixel_size (layout, &(q->text_w), &(q->text_h));
 
   if(comment && comment_window) {
     pango_layout_set_text(layoutComment, comment, -1);
